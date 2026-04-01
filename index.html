@@ -1,0 +1,1125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Band of Brothers - 3D Walk</title>
+<style>
+* { margin: 0; padding: 0; }
+body { overflow: hidden; background: #000; font-family: 'Georgia', serif; }
+canvas { display: block; }
+#crosshair { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 20px; height: 20px; pointer-events: none; z-index: 10; }
+#crosshair::before, #crosshair::after { content: ''; position: absolute; background: rgba(255,255,255,0.4); }
+#crosshair::before { width: 2px; height: 20px; left: 9px; }
+#crosshair::after { width: 20px; height: 2px; top: 9px; }
+#info {
+  position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+  color: #c9a96e; font: 14px 'Georgia', serif; background: rgba(0,0,0,0.85);
+  padding: 12px 24px; border-radius: 4px; z-index: 10; pointer-events: none;
+  border: 1px solid rgba(201,169,110,0.3); text-align: center;
+  transition: opacity 0.5s;
+}
+#info kbd { background: rgba(201,169,110,0.2); padding: 2px 6px; border-radius: 3px; font-size: 12px; }
+#hud {
+  position: fixed; bottom: 20px; left: 20px; z-index: 10; pointer-events: none;
+  color: #c9a96e; font: 13px 'Georgia', serif;
+  background: rgba(0,0,0,0.8); padding: 12px 16px; border-radius: 4px;
+  border: 1px solid rgba(201,169,110,0.2); max-width: 400px;
+  transition: opacity 0.3s;
+}
+#hud .ep-title { font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #888; margin-bottom: 4px; }
+#hud .loc-name { font-size: 18px; color: #fff; margin-bottom: 4px; }
+#hud .loc-date { font-size: 12px; color: #999; margin-bottom: 8px; }
+#hud .loc-event { font-size: 12px; color: #bbb; line-height: 1.5; }
+#ep-nav {
+  position: fixed; top: 20px; right: 20px; z-index: 10;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.ep-btn {
+  width: 36px; height: 36px; border-radius: 50%; border: 2px solid #333;
+  background: transparent; color: #666; font: 12px 'Georgia', serif;
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: all 0.2s;
+}
+.ep-btn:hover { border-color: #c9a96e; color: #c9a96e; }
+.ep-btn.active { border-color: #c9a96e; background: #c9a96e; color: #0a0a0a; }
+#prompt {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  color: #c9a96e; font: 20px 'Georgia', serif; background: rgba(0,0,0,0.9);
+  padding: 30px 50px; border-radius: 6px; z-index: 20;
+  border: 1px solid rgba(201,169,110,0.3); text-align: center;
+  cursor: pointer;
+}
+#prompt .sub { font-size: 13px; color: #888; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="crosshair"></div>
+<div id="info">WASD move - Mouse look - <kbd>Space</kbd> jump - <kbd>1-0</kbd> episodes - <kbd>N/P</kbd> next/prev location</div>
+<div id="hud"></div>
+<div id="ep-nav"></div>
+<div id="prompt" onclick="startGame()">
+  BAND OF BROTHERS<br>
+  <span class="sub">Click to enter the world of Easy Company</span>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+// ===================== EPISODE DATA =====================
+const EPISODES = [
+  {
+    episode: 1, title: "Currahee", time: "July 1942 - June 5, 1944",
+    locations: [
+      { name: "Camp Toccoa / Currahee Mountain", dates: "July - November 1942",
+        events: ["Easy Company activated July 20, 1942", "Brutal training under Captain Sobel - running Currahee Mountain"],
+        scene: "training_camp", terrain: "hills", sky: 0x87ceeb, fog: 0x87ceeb, fogDensity: 0.008,
+        timeOfDay: "day" },
+      { name: "Aldbourne, Wiltshire, England", dates: "September 1943 - June 1944",
+        events: ["Billeted in Aldbourne village", "NCO revolt against Sobel", "Final preparations for D-Day"],
+        scene: "english_village", terrain: "flat", sky: 0x9aacb8, fog: 0x9aacb8, fogDensity: 0.012,
+        timeOfDay: "overcast" },
+      { name: "Upottery Airfield, Devon", dates: "June 5, 1944 (evening)",
+        events: ["Easy Company boards C-47 transports", "Eisenhower visits troops", "Planes depart for Normandy"],
+        scene: "airfield", terrain: "flat", sky: 0x2a1f3d, fog: 0x1a1025, fogDensity: 0.015,
+        timeOfDay: "dusk" },
+    ]
+  },
+  {
+    episode: 2, title: "Day of Days", time: "June 6, 1944",
+    locations: [
+      { name: "Normandy Drop Zone", dates: "June 6, 1944 ~0115 hrs",
+        events: ["Paratroopers scattered by flak", "Lt. Meehan's plane shot down", "Men rally by cricket clickers in darkness"],
+        scene: "normandy_night", terrain: "fields", sky: 0x0a0a15, fog: 0x0a0a15, fogDensity: 0.025,
+        timeOfDay: "night" },
+      { name: "Brecourt Manor", dates: "June 6, 1944 ~0830 hrs",
+        events: ["Winters leads 13 men against four 105mm guns", "Textbook assault still taught at West Point", "Winters awarded DSC"],
+        scene: "hedgerow_assault", terrain: "hedgerows", sky: 0x8a9a7a, fog: 0x6a7a5a, fogDensity: 0.015,
+        timeOfDay: "morning" },
+    ]
+  },
+  {
+    episode: 3, title: "Carentan", time: "June 10-14, 1944",
+    locations: [
+      { name: "Purple Heart Lane", dates: "June 10-12, 1944",
+        events: ["Advance down exposed causeways under fire", "Road earns nickname from heavy casualties"],
+        scene: "causeway", terrain: "marsh", sky: 0x8a9a8a, fog: 0x6a7a6a, fogDensity: 0.018,
+        timeOfDay: "overcast" },
+      { name: "Carentan", dates: "June 12, 1944",
+        events: ["Dawn assault - street fighting through town", "Germans withdraw, linking Utah and Omaha"],
+        scene: "french_town", terrain: "flat", sky: 0x7a8a9a, fog: 0x5a6a7a, fogDensity: 0.012,
+        timeOfDay: "dawn" },
+    ]
+  },
+  {
+    episode: 4, title: "Replacements", time: "September 17-20, 1944",
+    locations: [
+      { name: "Son / Drop Zone near Zon", dates: "September 17, 1944",
+        events: ["Daylight jump into Holland", "Bridge at Son blown before capture"],
+        scene: "dutch_fields", terrain: "flat", sky: 0x87ceeb, fog: 0x87ceeb, fogDensity: 0.008,
+        timeOfDay: "day" },
+      { name: "Nuenen", dates: "September 19-20, 1944",
+        events: ["Van Gogh's hometown", "Encounter with Panzer units", "Bull hides in barn with Dutch family"],
+        scene: "dutch_village", terrain: "flat", sky: 0x8a9a7a, fog: 0x6a7a5a, fogDensity: 0.015,
+        timeOfDay: "overcast" },
+    ]
+  },
+  {
+    episode: 5, title: "Crossroads", time: "October - November 1944",
+    locations: [
+      { name: "The Crossroads near Veghel", dates: "October 5, 1944",
+        events: ["Winters leads attack on German SS", "Personally shoots two SS soldiers", "Haunts him for life"],
+        scene: "crossroads", terrain: "flat", sky: 0x7a8a6a, fog: 0x5a6a4a, fogDensity: 0.015,
+        timeOfDay: "morning" },
+      { name: "The Island (Waal-Rhine)", dates: "October - November 1944",
+        events: ["Miserable low-lying ground between rivers", "Constant patrolling", "Winters promoted to Major"],
+        scene: "river_lowland", terrain: "marsh", sky: 0x6a7a8a, fog: 0x4a5a6a, fogDensity: 0.020,
+        timeOfDay: "overcast" },
+    ]
+  },
+  {
+    episode: 6, title: "Bastogne", time: "December 19, 1944 - January 1945",
+    locations: [
+      { name: "Bastogne / Bois Jacques", dates: "December 19, 1944 - January 1945",
+        events: ["Foxholes in frozen forest", "Surrounded by Germans", "Constant artillery - tree bursts", "Medic Roe works with no supplies"],
+        scene: "bastogne_forest", terrain: "snow_forest", sky: 0xc8c8d0, fog: 0xa0a0a8, fogDensity: 0.020,
+        timeOfDay: "overcast" },
+    ]
+  },
+  {
+    episode: 7, title: "The Breaking Point", time: "January 1945",
+    locations: [
+      { name: "Foy", dates: "January 13, 1945",
+        events: ["Lt. Dike freezes mid-assault", "Speirs relieves Dike", "Speirs runs THROUGH German lines", "Most iconic moment of the series"],
+        scene: "foy_assault", terrain: "snow_field", sky: 0xbabac0, fog: 0x909098, fogDensity: 0.018,
+        timeOfDay: "overcast" },
+    ]
+  },
+  {
+    episode: 8, title: "The Last Patrol", time: "January - February 1945",
+    locations: [
+      { name: "Haguenau, Alsace", dates: "Late Jan - Feb 1945",
+        events: ["Night patrol across the Moder River", "Captures two German POWs", "Winters falsifies report to save lives"],
+        scene: "haguenau_river", terrain: "flat", sky: 0x1a1a25, fog: 0x0a0a15, fogDensity: 0.022,
+        timeOfDay: "night" },
+    ]
+  },
+  {
+    episode: 9, title: "Why We Fight", time: "March - April 1945",
+    locations: [
+      { name: "Kaufering IV concentration camp", dates: "April 27, 1945",
+        events: ["Discovery of Kaufering IV - subcamp of Dachau", "Emaciated prisoners in striped uniforms", "Discovery shocks every soldier"],
+        scene: "camp_discovery", terrain: "flat", sky: 0x6a6a6a, fog: 0x4a4a4a, fogDensity: 0.015,
+        timeOfDay: "overcast" },
+    ]
+  },
+  {
+    episode: 10, title: "Points", time: "April - September 1945",
+    locations: [
+      { name: "Eagle's Nest (Kehlsteinhaus)", dates: "May 5, 1945",
+        events: ["Easy Company reaches the Eagle's Nest at 6,017 feet", "Winters sits alone on the terrace overlooking the Alps", "V-E Day May 8, 1945"],
+        scene: "eagles_nest", terrain: "mountains", sky: 0x5588cc, fog: 0x88aadd, fogDensity: 0.006,
+        timeOfDay: "day" },
+      { name: "Zell am See, Austria", dates: "May - September 1945",
+        events: ["Idyllic Alpine occupation duty", "Swimming, boating, relaxation", "Points system determines who goes home", "War is over"],
+        scene: "alpine_lake", terrain: "mountains", sky: 0x6699dd, fog: 0x88bbee, fogDensity: 0.005,
+        timeOfDay: "day" },
+    ]
+  },
+];
+
+// ===================== ENGINE SETUP =====================
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 500);
+camera.position.set(0, 1.7, 5);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+// ===================== MATERIALS =====================
+const mats = {
+  grass: new THREE.MeshStandardMaterial({ color: 0x4a7c59, roughness: 0.9 }),
+  snow: new THREE.MeshStandardMaterial({ color: 0xdde5e8, roughness: 0.7 }),
+  mud: new THREE.MeshStandardMaterial({ color: 0x5a4a3a, roughness: 1.0 }),
+  dirt: new THREE.MeshStandardMaterial({ color: 0x8a7a6a, roughness: 0.95 }),
+  stone: new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.8, flatShading: true }),
+  wood: new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.9 }),
+  darkWood: new THREE.MeshStandardMaterial({ color: 0x3a2a1a, roughness: 0.9 }),
+  brick: new THREE.MeshStandardMaterial({ color: 0x8b5e3c, roughness: 0.85 }),
+  whitewash: new THREE.MeshStandardMaterial({ color: 0xe8dcc8, roughness: 0.7 }),
+  roof: new THREE.MeshStandardMaterial({ color: 0x5a3a2a, roughness: 0.8 }),
+  slate: new THREE.MeshStandardMaterial({ color: 0x555566, roughness: 0.7 }),
+  metal: new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 0.5, metalness: 0.6 }),
+  water: new THREE.MeshStandardMaterial({ color: 0x3a7ca5, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.7 }),
+  concrete: new THREE.MeshStandardMaterial({ color: 0x999999, roughness: 0.9 }),
+  olive: new THREE.MeshStandardMaterial({ color: 0x4a5a3a, roughness: 0.8 }),
+  bark: new THREE.MeshStandardMaterial({ color: 0x4a3520, roughness: 1.0 }),
+  leaves: new THREE.MeshStandardMaterial({ color: 0x2d5a1e, roughness: 0.8 }),
+  deadLeaves: new THREE.MeshStandardMaterial({ color: 0x3a3a2a, roughness: 0.9 }),
+  snowLeaves: new THREE.MeshStandardMaterial({ color: 0x1a3a1a, roughness: 0.8 }),
+  wire: new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.6, metalness: 0.4 }),
+  glass: new THREE.MeshStandardMaterial({ color: 0x8ab4cc, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.5 }),
+  alps: new THREE.MeshStandardMaterial({ color: 0x6a7a5a, roughness: 0.9, flatShading: true }),
+  snowPeak: new THREE.MeshStandardMaterial({ color: 0xeef4f8, roughness: 0.6, flatShading: true }),
+};
+
+// ===================== SCENE BUILDERS =====================
+const colliders = [];
+let sceneObjects = [];
+
+function clearScene() {
+  sceneObjects.forEach(obj => scene.remove(obj));
+  sceneObjects = [];
+  colliders.length = 0;
+  // Remove all children except camera
+  while (scene.children.length > 0) scene.remove(scene.children[0]);
+}
+
+function addObj(obj) { scene.add(obj); sceneObjects.push(obj); return obj; }
+
+function addCollider(mesh) {
+  mesh.updateMatrixWorld();
+  colliders.push(new THREE.Box3().setFromObject(mesh));
+}
+
+function addColliderBox(pos, size) {
+  colliders.push(new THREE.Box3().setFromCenterAndSize(pos, size));
+}
+
+// Seeded random
+function seededRng(seed) {
+  let s = seed;
+  return () => { s = (s * 16807 + 7) % 2147483647; return s / 2147483647; };
+}
+
+// ---- Ground ----
+function makeGround(type, size = 200) {
+  const geo = new THREE.PlaneGeometry(size, size, 50, 50);
+  const pos = geo.attributes.position;
+  const rng = seededRng(12345);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i);
+    let h = 0;
+    if (type === 'hills') h = Math.sin(x*0.03)*Math.cos(y*0.03)*8 + Math.sin(x*0.1+y*0.08)*1.5;
+    else if (type === 'mountains') h = Math.sin(x*0.02)*Math.cos(y*0.02)*15 + Math.abs(Math.sin(x*0.05)*Math.cos(y*0.07))*8 + rng()*2;
+    else if (type === 'hedgerows') h = Math.sin(x*0.05)*Math.cos(y*0.05)*2 + rng()*0.3;
+    else if (type === 'marsh') h = Math.sin(x*0.08)*0.5 + rng()*0.2 - 0.3;
+    else if (type === 'snow_forest') h = Math.sin(x*0.04)*Math.cos(y*0.04)*3 + rng()*0.5;
+    else if (type === 'snow_field') h = Math.sin(x*0.03)*0.8 + rng()*0.2;
+    else h = Math.sin(x*0.05)*Math.cos(y*0.05)*1.5 + rng()*0.3;
+    pos.setZ(i, h);
+  }
+  geo.computeVertexNormals();
+  let mat = mats.grass;
+  if (type === 'snow_forest' || type === 'snow_field') mat = mats.snow;
+  else if (type === 'marsh') mat = mats.mud;
+  else if (type === 'mountains') mat = mats.alps;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.receiveShadow = true;
+  addObj(mesh);
+  return mesh;
+}
+
+// ---- Trees ----
+function makeTree(x, z, type = 'normal', rng) {
+  const g = new THREE.Group();
+  if (type === 'pine' || type === 'snow_pine') {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, 3, 6), mats.bark);
+    trunk.position.y = 1.5; trunk.castShadow = true; g.add(trunk);
+    for (let i = 0; i < 4; i++) {
+      const r = 1.5 - i * 0.3;
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(r, 2, 8),
+        type === 'snow_pine' ? mats.snowLeaves : mats.leaves);
+      cone.position.y = 3 + i * 1.2; cone.castShadow = true; g.add(cone);
+    }
+    if (type === 'snow_pine') {
+      for (let i = 0; i < 3; i++) {
+        const snowCap = new THREE.Mesh(new THREE.ConeGeometry(1.3 - i*0.25, 0.3, 8), mats.snow);
+        snowCap.position.y = 3.8 + i * 1.2; g.add(snowCap);
+      }
+    }
+  } else if (type === 'dead') {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.15, 4, 5), mats.darkWood);
+    trunk.position.y = 2; trunk.castShadow = true; g.add(trunk);
+    for (let i = 0; i < 3; i++) {
+      const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 1.5, 4), mats.darkWood);
+      branch.position.set(0.3, 2.5 + i*0.8, 0);
+      branch.rotation.z = 0.5 + (rng ? rng() : Math.random()) * 0.8;
+      branch.castShadow = true; g.add(branch);
+    }
+  } else {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 2.5, 7), mats.bark);
+    trunk.position.y = 1.25; trunk.castShadow = true; g.add(trunk);
+    const colors = [0x2d6a1e, 0x3a8c2e, 0x1f5e14];
+    for (let i = 0; i < 3; i++) {
+      const l = new THREE.Mesh(new THREE.SphereGeometry(1.2 - i*0.2, 7, 5),
+        new THREE.MeshStandardMaterial({ color: colors[i], roughness: 0.8 }));
+      l.position.y = 3 + i * 0.7; l.castShadow = true; g.add(l);
+    }
+  }
+  g.position.set(x, 0, z);
+  addObj(g);
+  addColliderBox(new THREE.Vector3(x, 1.5, z), new THREE.Vector3(0.5, 3, 0.5));
+}
+
+// ---- Buildings ----
+function makeBuilding(x, z, w, h, d, wallMat, roofMat, hasWindows = true) {
+  const g = new THREE.Group();
+  // Walls
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+  walls.position.y = h / 2; walls.castShadow = true; walls.receiveShadow = true;
+  g.add(walls);
+  // Roof
+  const roofGeo = new THREE.ConeGeometry(Math.max(w, d) * 0.75, h * 0.4, 4);
+  const roof = new THREE.Mesh(roofGeo, roofMat);
+  roof.position.y = h + h * 0.2; roof.rotation.y = Math.PI / 4; roof.castShadow = true;
+  g.add(roof);
+  // Windows
+  if (hasWindows) {
+    const winMat = new THREE.MeshStandardMaterial({ color: 0xaad0e0, emissive: 0x223344, emissiveIntensity: 0.2 });
+    for (let wy = 1.5; wy < h - 0.5; wy += 2) {
+      for (let side = -1; side <= 1; side += 2) {
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.8), winMat);
+        win.position.set(0, wy, side * (d / 2 + 0.01));
+        if (side < 0) win.rotation.y = Math.PI;
+        g.add(win);
+      }
+    }
+  }
+  g.position.set(x, 0, z);
+  addObj(g);
+  addColliderBox(new THREE.Vector3(x, h/2, z), new THREE.Vector3(w+0.2, h, d+0.2));
+}
+
+// ---- Foxholes ----
+function makeFoxhole(x, z) {
+  const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.4, 0.5, 8), mats.mud);
+  hole.position.set(x, -0.1, z);
+  addObj(hole);
+  // Dirt mound
+  const mound = new THREE.Mesh(new THREE.SphereGeometry(0.8, 6, 4), mats.mud);
+  mound.position.set(x + 0.5, 0.1, z);
+  mound.scale.y = 0.3;
+  addObj(mound);
+}
+
+// ---- Sandbags ----
+function makeSandbags(x, z, length = 4, angle = 0) {
+  const g = new THREE.Group();
+  for (let i = 0; i < length; i++) {
+    for (let j = 0; j < 2; j++) {
+      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.25, 0.3),
+        new THREE.MeshStandardMaterial({ color: 0x8a7a5a, roughness: 1 }));
+      bag.position.set(i * 0.55 - length * 0.27, 0.12 + j * 0.25, 0);
+      bag.castShadow = true;
+      g.add(bag);
+    }
+  }
+  g.position.set(x, 0, z);
+  g.rotation.y = angle;
+  addObj(g);
+  addColliderBox(new THREE.Vector3(x, 0.25, z), new THREE.Vector3(length * 0.6, 0.5, 0.5));
+}
+
+// ---- Fence / barbed wire ----
+function makeFence(x1, z1, x2, z2, type = 'wood') {
+  const dx = x2 - x1, dz = z2 - z1;
+  const len = Math.sqrt(dx*dx + dz*dz);
+  const angle = Math.atan2(dx, dz);
+  const g = new THREE.Group();
+  const posts = Math.floor(len / 2);
+  for (let i = 0; i <= posts; i++) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.5, 4),
+      type === 'wire' ? mats.metal : mats.wood);
+    post.position.set(0, 0.75, i * 2 - len/2);
+    post.castShadow = true;
+    g.add(post);
+  }
+  // Rails
+  for (let h = 0.4; h <= 1.2; h += 0.4) {
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, len, 4),
+      type === 'wire' ? mats.wire : mats.wood);
+    rail.rotation.x = Math.PI / 2;
+    rail.position.y = h;
+    g.add(rail);
+  }
+  g.position.set((x1+x2)/2, 0, (z1+z2)/2);
+  g.rotation.y = angle;
+  addObj(g);
+}
+
+// ---- Signs ----
+function makeSign(x, z, text) {
+  const g = new THREE.Group();
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2, 4), mats.wood);
+  post.position.y = 1; g.add(post);
+  const board = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.4, 0.05), mats.wood);
+  board.position.y = 1.8; g.add(board);
+  g.position.set(x, 0, z);
+  addObj(g);
+}
+
+// ---- Vehicle (simple truck/jeep) ----
+function makeVehicle(x, z, type = 'truck', angle = 0) {
+  const g = new THREE.Group();
+  if (type === 'truck') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2, 1.2, 4), mats.olive);
+    body.position.y = 1.2; body.castShadow = true; g.add(body);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1, 1.5), mats.olive);
+    cab.position.set(0, 1.9, -1); cab.castShadow = true; g.add(cab);
+    for (let i = -1; i <= 1; i += 2) for (let j = -1; j <= 1; j += 2) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.3, 8), mats.darkWood);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(i * 1, 0.35, j * 1.3);
+      g.add(wheel);
+    }
+  } else {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.8, 3), mats.olive);
+    body.position.y = 0.8; body.castShadow = true; g.add(body);
+    for (let i = -1; i <= 1; i += 2) for (let j = -1; j <= 1; j += 2) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.25, 8), mats.darkWood);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(i * 0.8, 0.3, j * 1);
+      g.add(wheel);
+    }
+  }
+  g.position.set(x, 0, z);
+  g.rotation.y = angle;
+  addObj(g);
+  addColliderBox(new THREE.Vector3(x, 1, z), new THREE.Vector3(2.5, 2, 4.5));
+}
+
+// ---- Water body ----
+function makeWater(x, z, w, d) {
+  const w2 = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mats.water);
+  w2.rotation.x = -Math.PI / 2;
+  w2.position.set(x, 0.05, z);
+  addObj(w2);
+}
+
+// ---- Crate ----
+function makeCrate(x, z) {
+  const c = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), mats.wood);
+  c.position.set(x, 0.4, z); c.castShadow = true;
+  addObj(c);
+  addColliderBox(new THREE.Vector3(x, 0.4, z), new THREE.Vector3(0.9, 0.9, 0.9));
+}
+
+// ---- Mountains (background) ----
+function makeMountainRange(dist, count, height, snowLine) {
+  const rng = seededRng(7777);
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2;
+    const x = Math.sin(angle) * dist + (rng() - 0.5) * 30;
+    const z = Math.cos(angle) * dist + (rng() - 0.5) * 30;
+    const h = height * (0.6 + rng() * 0.4);
+    const w = 15 + rng() * 20;
+    const mtn = new THREE.Mesh(
+      new THREE.ConeGeometry(w, h, 6 + Math.floor(rng()*4)),
+      mats.alps
+    );
+    mtn.position.set(x, h * 0.3, z);
+    mtn.castShadow = true;
+    addObj(mtn);
+    if (snowLine) {
+      const snow = new THREE.Mesh(
+        new THREE.ConeGeometry(w * 0.5, h * 0.3, 6),
+        mats.snowPeak
+      );
+      snow.position.set(x, h * 0.7, z);
+      addObj(snow);
+    }
+  }
+}
+
+// ---- Church ----
+function makeChurch(x, z) {
+  const g = new THREE.Group();
+  // Main body
+  const body = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 8), mats.whitewash);
+  body.position.y = 2.5; body.castShadow = true; g.add(body);
+  // Roof
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(6, 0.5, 9), mats.slate);
+  roof.position.y = 5.25; roof.rotation.z = 0; g.add(roof);
+  // Tower
+  const tower = new THREE.Mesh(new THREE.BoxGeometry(2.5, 9, 2.5), mats.whitewash);
+  tower.position.set(0, 4.5, -3); tower.castShadow = true; g.add(tower);
+  // Steeple
+  const steeple = new THREE.Mesh(new THREE.ConeGeometry(1.8, 4, 4), mats.slate);
+  steeple.position.set(0, 11, -3); steeple.rotation.y = Math.PI/4; g.add(steeple);
+  // Door
+  const door = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 2.5), mats.darkWood);
+  door.position.set(0, 1.25, 4.01); g.add(door);
+  g.position.set(x, 0, z);
+  addObj(g);
+  addColliderBox(new THREE.Vector3(x, 3, z), new THREE.Vector3(5.5, 6, 8.5));
+}
+
+// ===================== SCENE FACTORIES =====================
+function buildScene(loc, epIndex) {
+  const rng = seededRng(epIndex * 1000 + 42);
+  const ground = makeGround(loc.terrain);
+
+  // Common: lights
+  const sun = new THREE.DirectionalLight(
+    loc.timeOfDay === 'night' ? 0x334466 : loc.timeOfDay === 'dusk' ? 0xcc8844 : 0xfff4e0,
+    loc.timeOfDay === 'night' ? 0.3 : loc.timeOfDay === 'dusk' ? 1.2 : 1.8
+  );
+  sun.position.set(50, 80, 30);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.near = 0.5; sun.shadow.camera.far = 200;
+  [-60, 60, 60, -60].forEach((v, i) => {
+    ['left','right','top','bottom'][i].split('').length;
+    sun.shadow.camera[['left','right','top','bottom'][i]] = v;
+  });
+  addObj(sun);
+  addObj(new THREE.AmbientLight(loc.timeOfDay === 'night' ? 0x222244 : 0x8ecae6,
+    loc.timeOfDay === 'night' ? 0.2 : 0.4));
+  addObj(new THREE.HemisphereLight(loc.sky, 0x333322,
+    loc.timeOfDay === 'night' ? 0.15 : 0.35));
+
+  // Scene-specific builds
+  switch (loc.scene) {
+    case 'training_camp': {
+      // Currahee - hilly terrain with barracks, obstacle course
+      for (let i = 0; i < 5; i++) {
+        makeBuilding(-20 + i * 10, -15, 5, 3, 8, mats.wood, mats.roof, false);
+      }
+      // Obstacle course
+      for (let i = 0; i < 8; i++) {
+        makeFence(-15 + i*4, 10, -15 + i*4, 14, 'wood');
+      }
+      makeSandbags(0, 20, 6);
+      makeSandbags(5, 22, 4, Math.PI/4);
+      makeSign(-5, 5, "CURRAHEE");
+      for (let i = 0; i < 40; i++) {
+        const x = (rng() - 0.5) * 120, z = (rng() - 0.5) * 120;
+        if (Math.abs(x) > 25 || Math.abs(z) > 25) makeTree(x, z, 'pine', rng);
+      }
+      makeVehicle(15, -25, 'jeep');
+      makeVehicle(20, -25, 'truck');
+      for (let i = 0; i < 8; i++) makeCrate(-25 + rng()*5, -10 + rng()*5);
+      break;
+    }
+    case 'english_village': {
+      // Aldbourne - English cottages, pub, village green
+      makeChurch(0, -25);
+      makeBuilding(-12, 0, 5, 4, 6, mats.whitewash, mats.slate);
+      makeBuilding(-12, 10, 6, 3.5, 5, mats.brick, mats.slate);
+      makeBuilding(12, -5, 5, 4, 7, mats.whitewash, mats.roof);
+      makeBuilding(12, 8, 4, 3, 5, mats.brick, mats.slate);
+      makeBuilding(-8, 20, 7, 3.5, 5, mats.brick, mats.roof); // pub
+      makeSign(-5, 18, "THE BLUE BOAR");
+      makeFence(-25, 15, -25, -15, 'wood');
+      makeFence(25, 15, 25, -15, 'wood');
+      for (let i = 0; i < 30; i++) {
+        const x = (rng() - 0.5) * 100, z = (rng() - 0.5) * 100;
+        if (Math.abs(x) > 20 || Math.abs(z) > 30) makeTree(x, z, 'normal', rng);
+      }
+      makeVehicle(-18, -8, 'jeep', 0.3);
+      break;
+    }
+    case 'airfield': {
+      // Upottery - runway, C-47s (represented as large shapes), dusk atmosphere
+      // Runway
+      const runway = new THREE.Mesh(new THREE.PlaneGeometry(8, 80), mats.concrete);
+      runway.rotation.x = -Math.PI / 2; runway.position.y = 0.02;
+      addObj(runway);
+      // "C-47s" - simplified plane shapes
+      for (let i = 0; i < 4; i++) {
+        const g = new THREE.Group();
+        const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 8, 8), mats.olive);
+        fuse.rotation.x = Math.PI / 2; fuse.position.y = 1.5; g.add(fuse);
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(12, 0.15, 2), mats.olive);
+        wing.position.y = 1.8; g.add(wing);
+        const tail = new THREE.Mesh(new THREE.BoxGeometry(3, 0.15, 1.2), mats.olive);
+        tail.position.set(0, 2.5, -3.5); g.add(tail);
+        const vTail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2, 1.5), mats.olive);
+        vTail.position.set(0, 2.5, -3.5); g.add(vTail);
+        g.position.set(-15 + i * 10, 0, -10 - i * 5);
+        g.castShadow = true;
+        addObj(g);
+        addColliderBox(new THREE.Vector3(g.position.x, 1.5, g.position.z), new THREE.Vector3(2, 3, 9));
+      }
+      // Tents
+      for (let i = 0; i < 6; i++) {
+        const tent = new THREE.Mesh(new THREE.ConeGeometry(2, 2.5, 4), mats.olive);
+        tent.position.set(20 + (i%3)*6, 1.25, -10 + Math.floor(i/3)*8);
+        tent.rotation.y = Math.PI/4;
+        addObj(tent);
+      }
+      // Dusk lighting
+      const duskLight = new THREE.PointLight(0xff6633, 3, 30);
+      duskLight.position.set(0, 3, 5);
+      addObj(duskLight);
+      break;
+    }
+    case 'normandy_night': {
+      // Dark fields, burning farmhouse, scattered equipment
+      for (let i = 0; i < 50; i++) {
+        const x = (rng() - 0.5) * 120, z = (rng() - 0.5) * 120;
+        makeTree(x, z, rng() > 0.5 ? 'normal' : 'pine', rng);
+      }
+      // Burning structure
+      const fire = new THREE.PointLight(0xff4400, 8, 25);
+      fire.position.set(-15, 3, -20);
+      addObj(fire);
+      makeBuilding(-15, -20, 5, 4, 5, mats.darkWood, mats.darkWood, false);
+      // Scattered crates (supply drops)
+      for (let i = 0; i < 12; i++) makeCrate((rng()-0.5)*60, (rng()-0.5)*60);
+      // Hedgerows
+      for (let z = -40; z < 40; z += 15) {
+        makeFence(-30, z, -30, z+8, 'wood');
+        makeFence(30, z, 30, z+8, 'wood');
+      }
+      break;
+    }
+    case 'hedgerow_assault': {
+      // Brecourt Manor - hedgerows, gun positions, trenches
+      for (let i = 0; i < 4; i++) {
+        // "Gun positions" - mounds with metal
+        const mound = new THREE.Mesh(new THREE.SphereGeometry(1.5, 6, 4), mats.mud);
+        mound.scale.y = 0.3;
+        mound.position.set(-20 + i * 12, 0.2, -15);
+        addObj(mound);
+        const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 3, 6), mats.metal);
+        gun.rotation.z = Math.PI / 6;
+        gun.position.set(-20 + i * 12, 1, -15);
+        addObj(gun);
+      }
+      // Dense hedgerows
+      for (let z = -30; z < 30; z += 8) {
+        for (let x = -40; x < 40; x += 3) {
+          const hedge = new THREE.Mesh(new THREE.SphereGeometry(1.5, 5, 4), mats.leaves);
+          hedge.position.set(x + rng()*2, 1, z + rng()*2);
+          hedge.scale.set(1, 0.8, 1);
+          addObj(hedge);
+        }
+      }
+      makeSandbags(-5, 5, 5);
+      makeSandbags(8, 3, 4, Math.PI/3);
+      for (let i = 0; i < 6; i++) makeCrate(rng()*10 - 5, rng()*10);
+      break;
+    }
+    case 'causeway':
+    case 'french_town': {
+      // French town or causeway
+      if (loc.scene === 'french_town') {
+        makeChurch(15, -20);
+        for (let i = 0; i < 6; i++) {
+          makeBuilding(-15 + (i%3)*12, -10 + Math.floor(i/3)*20, 5+rng()*3, 4+rng()*3, 5+rng()*2,
+            rng() > 0.5 ? mats.whitewash : mats.brick, mats.slate);
+        }
+        // Cobblestone road
+        const road = new THREE.Mesh(new THREE.PlaneGeometry(4, 60), mats.stone);
+        road.rotation.x = -Math.PI / 2; road.position.set(0, 0.02, 0);
+        addObj(road);
+      } else {
+        // Causeway - narrow road over marsh
+        const road = new THREE.Mesh(new THREE.PlaneGeometry(3, 100), mats.dirt);
+        road.rotation.x = -Math.PI / 2; road.position.y = 0.3;
+        addObj(road);
+        makeWater(-20, 0, 30, 100);
+        makeWater(20, 0, 30, 100);
+      }
+      for (let i = 0; i < 25; i++) {
+        const x = (rng() - 0.5) * 80, z = (rng() - 0.5) * 80;
+        if (Math.abs(x) > 10) makeTree(x, z, 'normal', rng);
+      }
+      makeSandbags(-6, 10, 5, Math.PI/2);
+      makeVehicle(-8, -15, 'truck', 0.2);
+      break;
+    }
+    case 'dutch_fields':
+    case 'dutch_village': {
+      // Holland - flat, windmill-like structure, canal
+      makeWater(0, 25, 60, 4); // Canal
+      if (loc.scene === 'dutch_village') {
+        for (let i = 0; i < 5; i++) {
+          makeBuilding(-15 + i * 8, -10, 4+rng()*2, 4+rng()*2, 5, mats.brick, mats.roof);
+        }
+        makeChurch(0, -30);
+      }
+      // Windmill
+      const g = new THREE.Group();
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2, 8, 6), mats.brick);
+      base.position.y = 4; g.add(base);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(2, 3, 6), mats.darkWood);
+      cap.position.y = 9.5; g.add(cap);
+      for (let i = 0; i < 4; i++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 6, 0.05), mats.wood);
+        blade.position.y = 8;
+        blade.rotation.z = i * Math.PI / 2;
+        g.add(blade);
+      }
+      g.position.set(25, 0, -15);
+      addObj(g);
+      addColliderBox(new THREE.Vector3(25, 4, -15), new THREE.Vector3(4, 8, 4));
+      for (let i = 0; i < 30; i++) {
+        const x = (rng() - 0.5) * 100, z = (rng() - 0.5) * 100;
+        if (Math.abs(z - 25) > 5) makeTree(x, z, 'normal', rng);
+      }
+      makeVehicle(-20, 5, 'truck');
+      makeVehicle(-25, 8, 'jeep', -0.3);
+      break;
+    }
+    case 'crossroads': {
+      // Road intersection, hedges, farmland
+      const roadNS = new THREE.Mesh(new THREE.PlaneGeometry(4, 80), mats.dirt);
+      roadNS.rotation.x = -Math.PI / 2; roadNS.position.y = 0.02;
+      addObj(roadNS);
+      const roadEW = new THREE.Mesh(new THREE.PlaneGeometry(80, 4), mats.dirt);
+      roadEW.rotation.x = -Math.PI / 2; roadEW.position.y = 0.02;
+      addObj(roadEW);
+      makeBuilding(-15, -15, 5, 3, 5, mats.brick, mats.roof);
+      makeBuilding(15, 12, 4, 3.5, 5, mats.whitewash, mats.roof);
+      for (let i = 0; i < 30; i++) {
+        const x = (rng() - 0.5) * 80, z = (rng() - 0.5) * 80;
+        if (Math.abs(x) > 8 && Math.abs(z) > 8) makeTree(x, z, 'normal', rng);
+      }
+      makeSandbags(5, -8, 5, Math.PI/4);
+      makeVehicle(-10, 5, 'jeep', Math.PI/2);
+      break;
+    }
+    case 'river_lowland': {
+      // Miserable river area
+      makeWater(0, 0, 200, 30); // Wide river
+      for (let i = 0; i < 40; i++) {
+        const x = (rng() - 0.5) * 100, z = (rng() - 0.5) * 100;
+        if (Math.abs(z) > 20) makeTree(x, z, rng() > 0.7 ? 'dead' : 'normal', rng);
+      }
+      for (let i = 0; i < 6; i++) makeFoxhole((rng()-0.5)*30, 25 + rng()*15);
+      makeSandbags(-10, 25, 6);
+      makeSandbags(8, 28, 4, Math.PI/6);
+      break;
+    }
+    case 'bastogne_forest': {
+      // Snowy forest, foxholes, artillery craters
+      for (let i = 0; i < 70; i++) {
+        const x = (rng() - 0.5) * 100, z = (rng() - 0.5) * 100;
+        makeTree(x, z, 'snow_pine', rng);
+      }
+      // Foxholes
+      for (let i = 0; i < 10; i++) {
+        makeFoxhole((rng()-0.5)*30, (rng()-0.5)*30);
+      }
+      // Artillery craters
+      for (let i = 0; i < 8; i++) {
+        const crater = new THREE.Mesh(new THREE.SphereGeometry(1.5 + rng(), 8, 6), mats.mud);
+        crater.scale.y = 0.15;
+        crater.position.set((rng()-0.5)*60, -0.1, (rng()-0.5)*60);
+        addObj(crater);
+      }
+      // Broken trees
+      for (let i = 0; i < 8; i++) {
+        const x = (rng()-0.5)*50, z = (rng()-0.5)*50;
+        makeTree(x, z, 'dead', rng);
+      }
+      makeSandbags(0, 5, 4);
+      for (let i = 0; i < 5; i++) makeCrate((rng()-0.5)*15, (rng()-0.5)*15);
+      break;
+    }
+    case 'foy_assault': {
+      // Snowy open field leading to village
+      // Village of Foy in the distance
+      for (let i = 0; i < 5; i++) {
+        makeBuilding(-15 + i * 8, -30, 4+rng()*2, 3+rng()*2, 4, mats.whitewash, mats.slate);
+      }
+      makeChurch(5, -40);
+      // Open snow field
+      for (let i = 0; i < 25; i++) {
+        const x = (rng() - 0.5) * 80, z = (rng() - 0.5) * 80;
+        if (z > -20) makeTree(x, z, rng() > 0.6 ? 'snow_pine' : 'dead', rng);
+      }
+      // Foxhole line (starting position)
+      for (let i = 0; i < 8; i++) makeFoxhole(-12 + i * 3, 20);
+      // Craters in the field
+      for (let i = 0; i < 6; i++) {
+        const crater = new THREE.Mesh(new THREE.SphereGeometry(1 + rng(), 6, 4), mats.mud);
+        crater.scale.y = 0.15;
+        crater.position.set((rng()-0.5)*30, -0.05, (rng()-0.5)*20);
+        addObj(crater);
+      }
+      makeSandbags(-8, 18, 6);
+      break;
+    }
+    case 'haguenau_river': {
+      // Night river scene
+      makeWater(0, 0, 200, 15);
+      for (let i = 0; i < 5; i++) {
+        makeBuilding(-20 + i * 10, 20, 5, 4, 5, mats.brick, mats.slate);
+      }
+      for (let i = 0; i < 20; i++) {
+        const x = (rng() - 0.5) * 80, z = (rng() - 0.5) * 80;
+        if (Math.abs(z) > 12) makeTree(x, z, 'normal', rng);
+      }
+      // Boat
+      const boat = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, 3), mats.darkWood);
+      boat.position.set(5, 0.2, -2);
+      addObj(boat);
+      makeSandbags(-5, -15, 5);
+      // Moon glow
+      const moon = new THREE.PointLight(0x6688aa, 2, 50);
+      moon.position.set(20, 30, -10);
+      addObj(moon);
+      break;
+    }
+    case 'camp_discovery': {
+      // Somber scene - fences, watchtower, bare ground
+      // Perimeter fence
+      makeFence(-30, -30, 30, -30, 'wire');
+      makeFence(-30, 30, 30, 30, 'wire');
+      makeFence(-30, -30, -30, 30, 'wire');
+      makeFence(30, -30, 30, 30, 'wire');
+      // Guard tower
+      const tower = new THREE.Group();
+      for (let i = 0; i < 4; i++) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 6, 4), mats.wood);
+        leg.position.set((i%2)*2 - 1, 3, Math.floor(i/2)*2 - 1);
+        tower.add(leg);
+      }
+      const platform = new THREE.Mesh(new THREE.BoxGeometry(3, 0.2, 3), mats.wood);
+      platform.position.y = 6; tower.add(platform);
+      const shack = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2, 2.5), mats.wood);
+      shack.position.y = 7; tower.add(shack);
+      tower.position.set(-28, 0, -28);
+      addObj(tower);
+      // Barracks
+      for (let i = 0; i < 4; i++) {
+        const barrack = new THREE.Mesh(new THREE.BoxGeometry(4, 2.5, 12), mats.darkWood);
+        barrack.position.set(-15 + i * 10, 1.25, 0);
+        barrack.castShadow = true;
+        addObj(barrack);
+        addColliderBox(new THREE.Vector3(-15 + i * 10, 1.25, 0), new THREE.Vector3(4.5, 2.5, 12.5));
+      }
+      makeVehicle(-20, -25, 'truck');
+      makeVehicle(-10, -25, 'jeep');
+      break;
+    }
+    case 'eagles_nest': {
+      // Mountain top, building on peak, panoramic Alps
+      makeMountainRange(80, 20, 40, true);
+      // The Eagle's Nest building
+      const g = new THREE.Group();
+      const base = new THREE.Mesh(new THREE.BoxGeometry(12, 4, 8), mats.stone);
+      base.position.y = 2; g.add(base);
+      const terrace = new THREE.Mesh(new THREE.BoxGeometry(14, 0.3, 4), mats.concrete);
+      terrace.position.set(0, 0.15, 6); g.add(terrace);
+      // Stone railing
+      for (let i = -6; i <= 6; i += 2) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1, 4), mats.stone);
+        post.position.set(i, 0.8, 7.8); g.add(post);
+      }
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(14, 0.1, 0.1), mats.stone);
+      rail.position.set(0, 1.3, 7.8); g.add(rail);
+      const roof2 = new THREE.Mesh(new THREE.BoxGeometry(13, 0.5, 9), mats.slate);
+      roof2.position.y = 4.25; g.add(roof2);
+      g.position.set(0, 5, -10);
+      addObj(g);
+      addColliderBox(new THREE.Vector3(0, 7, -10), new THREE.Vector3(13, 5, 9));
+      for (let i = 0; i < 15; i++) {
+        const x = (rng() - 0.5) * 60, z = (rng() - 0.5) * 60;
+        if (Math.abs(x) > 10 || z > 0) makeTree(x, z, 'pine', rng);
+      }
+      break;
+    }
+    case 'alpine_lake': {
+      // Zell am See - lake, mountains, peaceful
+      makeWater(0, 15, 60, 40);
+      makeMountainRange(90, 15, 35, true);
+      // Town buildings
+      for (let i = 0; i < 6; i++) {
+        makeBuilding(-18 + i * 7, -15, 4+rng()*2, 3+rng()*2, 4, mats.whitewash, mats.roof);
+      }
+      // Grand Hotel
+      makeBuilding(0, -25, 10, 5, 8, mats.whitewash, mats.slate);
+      for (let i = 0; i < 25; i++) {
+        const x = (rng() - 0.5) * 80, z = (rng() - 0.5) * 80;
+        if (Math.abs(z - 15) > 25) makeTree(x, z, 'pine', rng);
+      }
+      // Dock
+      const dock = new THREE.Mesh(new THREE.BoxGeometry(2, 0.2, 6), mats.wood);
+      dock.position.set(10, 0.3, 0);
+      addObj(dock);
+      makeVehicle(-20, -20, 'jeep');
+      break;
+    }
+  }
+
+  return ground;
+}
+
+// ===================== NAVIGATION STATE =====================
+let currentEp = 0;
+let currentLoc = 0;
+let ground = null;
+
+function getAllLocations() {
+  const all = [];
+  EPISODES.forEach((ep, ei) => ep.locations.forEach((loc, li) => all.push({ ep: ei, loc: li, data: loc, epData: ep })));
+  return all;
+}
+
+function flatIndex() {
+  let idx = 0;
+  for (let e = 0; e < currentEp; e++) idx += EPISODES[e].locations.length;
+  return idx + currentLoc;
+}
+
+function loadLocation(epIdx, locIdx) {
+  currentEp = epIdx;
+  currentLoc = locIdx;
+  const ep = EPISODES[epIdx];
+  const loc = ep.locations[locIdx];
+
+  clearScene();
+  scene.background = new THREE.Color(loc.sky);
+  scene.fog = new THREE.FogExp2(loc.fog, loc.fogDensity);
+  renderer.toneMappingExposure = loc.timeOfDay === 'night' ? 0.5 : loc.timeOfDay === 'dusk' ? 0.8 : 1.0;
+
+  ground = buildScene(loc, flatIndex());
+  camera.position.set(0, 1.7, 8);
+  playerY = 1.7;
+  verticalVelocity = 0;
+  yaw = 0; pitch = 0;
+
+  // Update HUD
+  const hud = document.getElementById('hud');
+  hud.innerHTML = `
+    <div class="ep-title">Episode ${ep.episode} - ${ep.title}</div>
+    <div class="loc-name">${loc.name}</div>
+    <div class="loc-date">${loc.dates}</div>
+    <div class="loc-event">${loc.events.map(e => '- ' + e).join('<br>')}</div>
+  `;
+
+  // Update nav
+  document.querySelectorAll('.ep-btn').forEach((btn, i) => {
+    btn.classList.toggle('active', i === epIdx);
+  });
+}
+
+// Build episode nav
+const nav = document.getElementById('ep-nav');
+EPISODES.forEach((ep, i) => {
+  const btn = document.createElement('button');
+  btn.className = 'ep-btn';
+  btn.textContent = ep.episode;
+  btn.title = ep.title;
+  btn.onclick = () => loadLocation(i, 0);
+  nav.appendChild(btn);
+});
+
+// ===================== PLAYER CONTROLS =====================
+let yaw = 0, pitch = 0, playerY = 1.7, verticalVelocity = 0, onGround = true;
+let locked = false;
+const keys = {};
+const SPEED = 8, JUMP = 7, GRAVITY = -18, PLAYER_RADIUS = 0.3;
+
+document.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  // Episode shortcuts
+  if (e.code >= 'Digit1' && e.code <= 'Digit9') {
+    const ep = parseInt(e.code.slice(5)) - 1;
+    if (ep < EPISODES.length) loadLocation(ep, 0);
+  }
+  if (e.code === 'Digit0') loadLocation(9, 0);
+  if (e.code === 'KeyN') {
+    // Next location
+    let loc = currentLoc + 1;
+    let ep = currentEp;
+    if (loc >= EPISODES[ep].locations.length) { ep++; loc = 0; }
+    if (ep < EPISODES.length) loadLocation(ep, loc);
+  }
+  if (e.code === 'KeyP') {
+    // Prev location
+    let loc = currentLoc - 1;
+    let ep = currentEp;
+    if (loc < 0) { ep--; if (ep >= 0) loc = EPISODES[ep].locations.length - 1; else { ep = 0; loc = 0; } }
+    loadLocation(ep, loc);
+  }
+});
+document.addEventListener('keyup', e => keys[e.code] = false);
+
+document.addEventListener('pointerlockchange', () => {
+  locked = document.pointerLockElement === renderer.domElement;
+  document.getElementById('info').style.opacity = locked ? '0' : '1';
+});
+document.addEventListener('mousemove', e => {
+  if (!locked) return;
+  yaw -= e.movementX * 0.002;
+  pitch -= e.movementY * 0.002;
+  pitch = Math.max(-Math.PI/2 + 0.01, Math.min(Math.PI/2 - 0.01, pitch));
+});
+
+function checkCollision(pos) {
+  const box = new THREE.Box3().setFromCenterAndSize(pos, new THREE.Vector3(PLAYER_RADIUS*2, 1.6, PLAYER_RADIUS*2));
+  for (const c of colliders) if (box.intersectsBox(c)) return true;
+  return false;
+}
+
+function getGroundHeight(x, z) {
+  if (!ground) return 0;
+  const rc = new THREE.Raycaster(new THREE.Vector3(x, 50, z), new THREE.Vector3(0, -1, 0));
+  const hits = rc.intersectObject(ground);
+  return hits.length > 0 ? hits[0].point.y : 0;
+}
+
+// Footstep audio
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+let lastStep = 0;
+function playStep() {
+  const now = performance.now();
+  if (now - lastStep < 350) return;
+  lastStep = now;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.value = 80 + Math.random() * 40;
+  gain.gain.setValueAtTime(0.04, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+}
+
+// ===================== START =====================
+window.startGame = function() {
+  document.getElementById('prompt').style.display = 'none';
+  renderer.domElement.requestPointerLock();
+  audioCtx.resume();
+  loadLocation(0, 0);
+};
+
+renderer.domElement.addEventListener('click', () => {
+  if (!locked && document.getElementById('prompt').style.display === 'none') {
+    renderer.domElement.requestPointerLock();
+  }
+});
+
+// ===================== GAME LOOP =====================
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if (locked) {
+    const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const dir = new THREE.Vector3();
+    if (keys['KeyW'] || keys['ArrowUp']) dir.add(forward);
+    if (keys['KeyS'] || keys['ArrowDown']) dir.sub(forward);
+    if (keys['KeyA'] || keys['ArrowLeft']) dir.sub(right);
+    if (keys['KeyD'] || keys['ArrowRight']) dir.add(right);
+    if (dir.length() > 0) dir.normalize();
+
+    const move = dir.multiplyScalar(SPEED * dt);
+    const newPos = camera.position.clone().add(move);
+    newPos.y = playerY;
+
+    const testX = new THREE.Vector3(newPos.x, playerY, camera.position.z);
+    const testZ = new THREE.Vector3(camera.position.x, playerY, newPos.z);
+    if (!checkCollision(testX)) camera.position.x = newPos.x;
+    if (!checkCollision(testZ)) camera.position.z = newPos.z;
+
+    if (dir.length() > 0 && onGround) playStep();
+
+    if (keys['Space'] && onGround) { verticalVelocity = JUMP; onGround = false; }
+    verticalVelocity += GRAVITY * dt;
+    playerY += verticalVelocity * dt;
+
+    const gh = getGroundHeight(camera.position.x, camera.position.z) + 1.7;
+    if (playerY <= gh) { playerY = gh; verticalVelocity = 0; onGround = true; }
+    camera.position.y = playerY;
+
+    camera.rotation.order = 'YXZ';
+    camera.rotation.y = yaw;
+    camera.rotation.x = pitch;
+
+    camera.position.x = Math.max(-95, Math.min(95, camera.position.x));
+    camera.position.z = Math.max(-95, Math.min(95, camera.position.z));
+  }
+
+  renderer.render(scene, camera);
+}
+
+// Load initial scene (but don't start controls until click)
+loadLocation(0, 0);
+animate();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
